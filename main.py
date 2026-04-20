@@ -56,18 +56,31 @@ Examples:
     # Load environment variables
     load_dotenv()
 
-    # Validate API keys are present
-    serpapi_keys = os.getenv("SERPAPI_KEYS", "")
+    # Validate SerpAPI key only if using serpapi engine
+    import yaml as _yaml
+    _cfg_path = args.config if hasattr(args, 'config') else "config.yaml"
+    try:
+        with open(_cfg_path) as _f:
+            _cfg = _yaml.safe_load(_f)
+        _engine = _cfg.get("scraper", {}).get("engine", "serpapi")
+    except Exception:
+        _engine = "serpapi"
+
+    if _engine == "serpapi":
+        serpapi_keys = os.getenv("SERPAPI_KEYS", "")
+        if not serpapi_keys or serpapi_keys == "key1_here,key2_here,key3_here":
+            console.print("[red]❌ No SerpAPI keys found in .env file![/red]")
+            console.print("   Copy .env.example to .env and add your keys.")
+            sys.exit(1)
+
+    # Validate at least one LLM key is present
     gemini_keys = os.getenv("GEMINI_API_KEYS", "")
+    github_token = os.getenv("GITHUB_TOKEN", "")
+    gemini_placeholder = gemini_keys == "key1_here,key2_here,key3_here"
 
-    if not serpapi_keys or serpapi_keys == "key1_here,key2_here,key3_here":
-        console.print("[red]❌ No SerpAPI keys found in .env file![/red]")
-        console.print("   Copy .env.example to .env and add your keys.")
-        sys.exit(1)
-
-    if not gemini_keys or gemini_keys == "key1_here,key2_here,key3_here":
-        console.print("[red]❌ No Gemini API keys found in .env file![/red]")
-        console.print("   Copy .env.example to .env and add your keys.")
+    if (not gemini_keys or gemini_placeholder) and not github_token:
+        console.print("[red]❌ No LLM keys found in .env file![/red]")
+        console.print("   Add GEMINI_API_KEYS or GITHUB_TOKEN to your .env")
         sys.exit(1)
 
     # Initialize key manager

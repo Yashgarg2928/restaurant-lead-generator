@@ -83,6 +83,7 @@ class APIKey:
             "total_requests": self.total_requests,
             "last_used": self.last_used,
             "exhausted": self.exhausted,
+            "exhausted_until": self.exhausted_until,
             "errors": self.errors,
         }
 
@@ -163,7 +164,7 @@ class KeyManager:
         with self._lock:
             keys = self._keys.get(service, [])
             if not keys:
-                console.print(f"  [red]✗ No API keys configured for {service}[/red]")
+                # Only warn — caller decides if this is an error
                 return None
 
             # Try each key starting from the current index
@@ -266,6 +267,12 @@ class KeyManager:
                         # Only restore daily counts if same day
                         if self._last_reset_date == date.today().isoformat():
                             api_key.requests_today = ks.get("requests_today", 0)
+                        # Restore exhausted state — but only if cooldown hasn't expired
+                        exhausted_until = ks.get("exhausted_until")
+                        if exhausted_until and time.time() < exhausted_until:
+                            api_key.exhausted = True
+                            api_key.exhausted_until = exhausted_until
+                        # If exhausted_until is missing or already passed, key is available
         except Exception:
             pass  # Non-critical
 

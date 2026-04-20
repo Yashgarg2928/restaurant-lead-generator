@@ -9,13 +9,9 @@ Takes restaurant reviews + generated keywords/criteria and produces:
 """
 
 import json
-import time
-
-from google import genai
 
 from scrapers.base import Restaurant, Review
-from utils.key_manager import key_manager
-from utils.rate_limiter import gemini_limiter
+from utils.llm_client import llm_client
 from utils.logger import logger
 
 
@@ -79,8 +75,7 @@ Do NOT infer problems that aren't explicitly mentioned in reviews.
 class ReviewAnalyzer:
     """Analyzes restaurant reviews using LLM to score lead relevance."""
 
-    def __init__(self, model_name: str = "gemini-2.5-flash", temperature: float = 0.2):
-        self.model_name = model_name
+    def __init__(self, model_name: str = None, temperature: float = 0.2):
         self.temperature = temperature
 
     def analyze_restaurant(
@@ -129,7 +124,11 @@ class ReviewAnalyzer:
             reviews_text=reviews_text,
         )
 
-        response_text = self._call_llm(prompt)
+        response_text = llm_client.call(
+            REVIEW_ANALYSIS_SYSTEM_PROMPT, prompt,
+            max_tokens=2048,
+            temperature=self.temperature,
+        )
 
         if not response_text:
             return self._keyword_fallback_analysis(restaurant, reviews, analysis)
@@ -165,6 +164,8 @@ class ReviewAnalyzer:
         """
         Analyze multiple restaurants. Returns place_id -> analysis result.
         """
+        from utils.run_tracker import run_tracker
+
         results = {}
         total = len(restaurants_reviews)
 
@@ -176,6 +177,8 @@ class ReviewAnalyzer:
 
             result = self.analyze_restaurant(restaurant, reviews, analysis)
             results[restaurant.place_id or restaurant.name] = result
+
+            run_tracker.add_step4_result(restaurant, result)
 
             score = result.get("relevance_score", 0)
             issues = len(result.get("matching_issues", []))
@@ -208,51 +211,6 @@ class ReviewAnalyzer:
             total_chars += len(review_text)
 
         return "\n".join(text_parts) if text_parts else "No reviews with text available."
-
-    def _call_llm(self, prompt: str, max_retries: int = 3) -> str:
-        """Call Gemini with key rotation and retry logic."""
-        for attempt in range(max_retries):
-            api_key = key_manager.get_key("gemini")
-            if not api_key:
-                logger.error("No Gemini API keys available!")
-                return None
-
-            gemini_limiter.wait("review_analyzer")
-
-            try:
-                client = genai.Client(api_key=api_key)
-
-                response = client.models.generate_content(
-                    model=self.model_name,
-                    contents=prompt,
-                    config=genai.types.GenerateContentConfig(
-                        system_instruction=REVIEW_ANALYSIS_SYSTEM_PROMPT,
-                        temperature=self.temperature,
-                        max_output_tokens=2048,
-                    ),
-                )
-
-                key_manager.mark_used("gemini", api_key)
-
-                if response and response.text:
-                    return response.text
-
-            except Exception as e:
-                error_str = str(e).lower()
-                if "429" in error_str or "quota" in error_str or "rate" in error_str:
-                    key_manager.mark_exhausted("gemini", api_key, cooldown_seconds=60)
-                    continue
-                elif "api_key" in error_str or "invalid" in error_str:
-                    key_manager.mark_exhausted("gemini", api_key, cooldown_seconds=86400)
-                    continue
-                else:
-                    logger.error(f"  LLM review analysis error: {e}")
-                    if attempt < max_retries - 1:
-                        time.sleep(2 ** attempt)
-                        continue
-                    return None
-
-        return None
 
     def _keyword_fallback_analysis(
         self, restaurant: Restaurant, reviews: list[Review], analysis: dict

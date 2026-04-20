@@ -28,6 +28,9 @@ from scrapers.base import Restaurant
 from output.sheets_writer import SheetsWriter
 from utils.key_manager import key_manager
 from utils.logger import logger
+from utils.llm_client import llm_client
+from utils.run_tracker import run_tracker
+from utils.parallel import parallel_search, parallel_reviews, parallel_analyze
 
 console = Console()
 
@@ -37,20 +40,24 @@ class Orchestrator:
 
     def __init__(self, config_path: str = "config.yaml"):
         self.config = self._load_config(config_path)
-        self.problem_analyzer = ProblemAnalyzer(
-            model_name=self.config.get("llm", {}).get("model", "gemini-2.5-flash"),
-            temperature=self.config.get("llm", {}).get("temperature", 0.3),
+        llm_cfg = self.config.get("llm", {})
+
+        # Configure the unified LLM client from config
+        llm_client.configure(
+            provider=llm_cfg.get("provider", "auto"),
+            gemini_model=llm_cfg.get("model", "gemini-2.0-flash"),
+            github_model=llm_cfg.get("github_model", "openai/gpt-4.1-mini"),
+            temperature=llm_cfg.get("temperature", 0.3),
         )
-        self.review_analyzer = ReviewAnalyzer(
-            model_name=self.config.get("llm", {}).get("model", "gemini-2.5-flash"),
-            temperature=0.2,
-        )
+
+        self.problem_analyzer = ProblemAnalyzer()
+        self.review_analyzer = ReviewAnalyzer()
         self.lead_scorer = LeadScorer(
             min_relevance_score=self.config.get("filters", {}).get(
                 "min_relevance_score", 30
             )
         )
-        self.scraper = SerpAPIScraper()
+        self.scraper = self._init_scraper()
         self.sheets_writer = SheetsWriter(
             spreadsheet_name=self.config.get("output", {}).get(
                 "spreadsheet_name", "Restaurant Leads"
@@ -59,6 +66,21 @@ class Orchestrator:
                 "worksheet_name", "Leads"
             ),
         )
+
+    def _init_scraper(self):
+        """Instantiate the scraper engine configured in config.yaml."""
+        scraper_cfg = self.config.get("scraper", {})
+        engine = scraper_cfg.get("engine", "serpapi").lower()
+
+        if engine == "playwright":
+            from scrapers.playwright_scraper import PlaywrightScraper
+            headless = scraper_cfg.get("headless", True)
+            slow_mo = scraper_cfg.get("slow_mo", 0)
+            logger.info(f"🎭 Using Playwright scraper (headless={headless})")
+            return PlaywrightScraper(headless=headless, slow_mo=slow_mo)
+        else:
+            logger.info("🔍 Using SerpAPI scraper")
+            return SerpAPIScraper()
 
     def _load_config(self, config_path: str) -> dict:
         """Load configuration from YAML file."""
@@ -92,9 +114,22 @@ class Orchestrator:
         problem = problem_override or self.config.get("problem_statement", "")
         filters = self.config.get("filters", {})
         search_queries = self.config.get("search_queries", [f"restaurants in {city}"])
+        scraper_cfg = self.config.get("scraper", {})
+        parallel_cfg = self.config.get("parallel", {})
+        workers = parallel_cfg.get("workers", 1)
+        headless = scraper_cfg.get("headless", True)
+        slow_mo = scraper_cfg.get("slow_mo", 0)
+        use_playwright = scraper_cfg.get("engine", "serpapi") == "playwright"
 
         # Display banner
         self._print_banner(city, problem)
+
+        # Start run tracker
+        run_tracker.start(
+            city=city,
+            problem=problem,
+            llm_provider=self.config.get("llm", {}).get("provider", "auto"),
+        )
 
         # ============================================================
         # STEP 1: Analyze Problem Statement
@@ -102,14 +137,14 @@ class Orchestrator:
         console.print("\n[bold cyan]━━━ STEP 1: Problem Analysis ━━━[/bold cyan]")
         analysis = self.problem_analyzer.analyze(problem, city)
 
-        # Show generated keywords
+        run_tracker.save_step1(analysis)
+
         keywords = analysis.get("search_keywords", {})
         primary_kw = keywords.get("primary", [])
         console.print(f"  Generated [green]{len(primary_kw)}[/green] primary keywords")
         if primary_kw:
             console.print(f"  Sample: {', '.join(primary_kw[:8])}...")
 
-        # Use LLM-generated search queries if available
         llm_queries = analysis.get("search_queries", [])
         if llm_queries:
             search_queries = llm_queries
@@ -119,24 +154,31 @@ class Orchestrator:
         # STEP 2: Search for Restaurants
         # ============================================================
         console.print("\n[bold cyan]━━━ STEP 2: Finding Restaurants ━━━[/bold cyan]")
-        all_restaurants: list[Restaurant] = []
         max_per_query = filters.get("max_restaurants_per_query", 20)
 
-        for query in search_queries:
-            if not key_manager.get_available_count("serpapi"):
-                logger.warning("All SerpAPI keys exhausted, stopping search.")
-                break
-
-            restaurants = self.scraper.search_restaurants(
-                city=city, query=query, max_results=max_per_query
+        if use_playwright and workers > 1:
+            all_restaurants = parallel_search(
+                queries=search_queries, city=city,
+                max_per_query=max_per_query, workers=workers,
+                headless=headless, slow_mo=slow_mo,
             )
+        else:
+            all_restaurants: list[Restaurant] = []
+            for query in search_queries:
+                if not key_manager.get_available_count("serpapi"):
+                    logger.warning("All SerpAPI keys exhausted, stopping search.")
+                    break
+                restaurants = self.scraper.search_restaurants(
+                    city=city, query=query, max_results=max_per_query
+                )
+                for r in restaurants:
+                    if r not in all_restaurants:
+                        all_restaurants.append(r)
 
-            for r in restaurants:
-                if r not in all_restaurants:
-                    all_restaurants.append(r)
-
-        # Apply filters
         filtered = self._apply_filters(all_restaurants, filters)
+
+        run_tracker.save_step2(all_restaurants, filtered)
+
         console.print(
             f"  Total unique restaurants: [green]{len(all_restaurants)}[/green] → "
             f"After filters: [green]{len(filtered)}[/green]"
@@ -144,6 +186,7 @@ class Orchestrator:
 
         if not filtered:
             console.print("[yellow]No restaurants passed the filters. Try adjusting config.[/yellow]")
+            run_tracker.mark_failed("No restaurants passed filters")
             return []
 
         # ============================================================
@@ -151,31 +194,36 @@ class Orchestrator:
         # ============================================================
         console.print("\n[bold cyan]━━━ STEP 3: Fetching Reviews ━━━[/bold cyan]")
         max_reviews = filters.get("max_reviews_per_restaurant", 30)
-        restaurants_with_reviews = []
 
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            TextColumn("{task.completed}/{task.total}"),
-            console=console,
-        ) as progress:
-            task = progress.add_task(
-                "Fetching reviews...", total=len(filtered)
+        run_tracker.init_step3()
+
+        if use_playwright and workers > 1:
+            restaurants_with_reviews = parallel_reviews(
+                restaurants=filtered, max_reviews=max_reviews,
+                workers=workers, headless=headless, slow_mo=slow_mo,
             )
-
-            for restaurant in filtered:
-                if not key_manager.get_available_count("serpapi"):
-                    logger.warning("All SerpAPI keys exhausted, stopping review fetch.")
-                    break
-
-                progress.update(task, description=f"Reviews: {restaurant.name[:30]}...")
-                reviews = self.scraper.get_reviews(restaurant, max_reviews=max_reviews)
-
-                if reviews:
-                    restaurants_with_reviews.append((restaurant, reviews))
-
-                progress.advance(task)
+            for restaurant, reviews in restaurants_with_reviews:
+                run_tracker.add_step3_restaurant(restaurant, reviews)
+        else:
+            restaurants_with_reviews = []
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                BarColumn(),
+                TextColumn("{task.completed}/{task.total}"),
+                console=console,
+            ) as progress:
+                task = progress.add_task("Fetching reviews...", total=len(filtered))
+                for restaurant in filtered:
+                    if not key_manager.get_available_count("serpapi"):
+                        logger.warning("All SerpAPI keys exhausted, stopping review fetch.")
+                        break
+                    progress.update(task, description=f"Reviews: {restaurant.name[:30]}...")
+                    reviews = self.scraper.get_reviews(restaurant, max_reviews=max_reviews)
+                    if reviews:
+                        restaurants_with_reviews.append((restaurant, reviews))
+                        run_tracker.add_step3_restaurant(restaurant, reviews)
+                    progress.advance(task)
 
         console.print(
             f"  ✓ Got reviews for [green]{len(restaurants_with_reviews)}[/green] "
@@ -184,15 +232,33 @@ class Orchestrator:
 
         if not restaurants_with_reviews:
             console.print("[yellow]No reviews fetched. Check API keys.[/yellow]")
+            run_tracker.mark_failed("No reviews fetched")
             return []
 
         # ============================================================
         # STEP 4: Analyze Reviews with LLM
         # ============================================================
         console.print("\n[bold cyan]━━━ STEP 4: AI Review Analysis ━━━[/bold cyan]")
-        analysis_results = self.review_analyzer.analyze_batch(
-            restaurants_with_reviews, analysis
-        )
+        run_tracker.init_step4()
+
+        llm_cfg = self.config.get("llm", {})
+        if workers > 1 and llm_cfg.get("provider", "auto") in ("github", "auto"):
+            analysis_results = parallel_analyze(
+                restaurants_with_reviews=restaurants_with_reviews,
+                analysis=analysis,
+                workers=workers,
+                github_model=llm_cfg.get("github_model", "openai/gpt-4.1-mini"),
+                temperature=llm_cfg.get("temperature", 0.3),
+            )
+            # Save to tracker
+            for restaurant, _ in restaurants_with_reviews:
+                key = restaurant.place_id or restaurant.name
+                result = analysis_results.get(key, {})
+                run_tracker.add_step4_result(restaurant, result)
+        else:
+            analysis_results = self.review_analyzer.analyze_batch(
+                restaurants_with_reviews, analysis
+            )
 
         # ============================================================
         # STEP 5: Score and Rank Leads
@@ -212,10 +278,11 @@ class Orchestrator:
                 "score": score_result,
             })
 
-        # Sort by score
         leads.sort(key=lambda x: x["score"]["lead_score"], reverse=True)
-
         qualified = [l for l in leads if l["score"]["is_qualified"]]
+
+        run_tracker.save_step5(leads)
+
         console.print(
             f"  ✓ Qualified leads: [green]{len(qualified)}[/green] "
             f"/ {len(leads)} total"
@@ -226,20 +293,29 @@ class Orchestrator:
         # ============================================================
         console.print("\n[bold cyan]━━━ STEP 6: Writing Results ━━━[/bold cyan]")
 
-        # Try Google Sheets first
+        csv_filename = f"leads_{city.lower().replace(' ', '_')}_{datetime.now().strftime('%Y%m%d')}.csv"
         sheets_success = False
-        try:
-            sheets_success = self.sheets_writer.write_leads(leads)
-        except Exception as e:
-            logger.warning(f"Google Sheets failed: {e}")
 
-        # Always write CSV as backup
-        self.sheets_writer.write_to_csv(leads, f"leads_{city.lower().replace(' ', '_')}_{datetime.now().strftime('%Y%m%d')}.csv")
+        if self.sheets_writer is not None:
+            try:
+                sheets_success = self.sheets_writer.write_leads(leads)
+            except Exception as e:
+                logger.warning(f"Google Sheets failed: {e}")
+            self.sheets_writer.write_to_csv(leads, csv_filename)
+        else:
+            # csv-only mode — write CSV directly
+            from output.sheets_writer import SheetsWriter
+            SheetsWriter().write_to_csv(leads, csv_filename)
+            logger.info("  📁 CSV-only mode — skipped Google Sheets")
+
+        run_tracker.save_step6(csv_filename, sheets_success)
 
         # ============================================================
         # SUMMARY
         # ============================================================
         elapsed = time.time() - start_time
+        run_tracker.finish(elapsed)
+
         self._print_summary(leads, qualified, elapsed, sheets_success)
 
         return qualified

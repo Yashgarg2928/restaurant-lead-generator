@@ -6,24 +6,28 @@
 # ====================================================================
 
 problem_statement: |
-  My SaaS product increases guest experience in restaurants. It solves:
+  My Saas product works around increasing guest expereince in a casual and fine dining restaurant.
+  Hence increasing sales of that restaurant with repated customers. 
+
+  I have two problem statments:
+  1. Menu: Menu is the most dirty thing on table and also is the first impression of the food. But physical menus can get dirty very easlly. and current menu websites seems veyr compalex and not smooth. So i need to find reviews realtes to these points. 
+  - Very dirty, torn, old, unhyginic menu 
+  - Very long menu 
+  - User which hates menu websites
+  - Too much complex menu website
+  - Too many steps to just order food.
+
+  2. Hopitality: In restaurant hospitality is important but bad hospitality is worst then not hospitality. So I need reviews that may have things like 
+  - Waiter took too long to come greet
+  - Too long to give menu 
+  - Waiter did not respond 
+  - Waiter had a bad attitude
+  - Waiter did not knew anything about dish or restaurant
   
-  1. MENU PROBLEMS: Removes bad, dirty, torn, or damaged physical menus 
-     and implements a modern digital menu website. Also fixes restaurants 
-     that have very complex, confusing, or slow digital menus/websites.
   
-  2. SERVICE PROBLEMS: Has a self-ordering system that eliminates issues where:
-     - Customers sit for a long time with no waiter attending them
-     - Waiters don't bring the menu promptly
-     - Waiters are rude or impatient
-     - Waiters lack knowledge about food items or restaurant specialties
-     - Customers have to call/wave for waiters repeatedly
-  
-  I want to find restaurants where customers are complaining about these 
-  specific problems in their Google reviews.
 
 # Target city to search (change this to target different locations)
-target_city: "New Delhi"
+target_city: "Bengaluru"
 
 # How many search queries to run on Google Maps
 search_queries:
@@ -49,9 +53,31 @@ schedule:
 
 # LLM Settings
 llm:
-  model: "gemini-2.5-flash"
+  # Provider to use: gemini | github | auto
+  #   gemini  → Gemini only, no fallback
+  #   github  → GitHub Models only, no fallback
+  #   auto    → Try Gemini first, fall back to GitHub Models if it fails
+  provider: "github"
+  model: "gemini-2.0-flash"                  # Gemini model name
+  github_model: "openai/gpt-4.1-mini"        # GitHub Models model name
   temperature: 0.3              # Low temperature for consistent analysis
   batch_size: 10                # Reviews per LLM call
+
+# Parallel Processing
+parallel:
+  # Number of parallel workers for Steps 2, 3, 4
+  # Set to 1 to disable parallelism
+  # Recommended: number of CPU cores (check with: nproc)
+  workers: 1
+
+# Scraper Settings
+scraper:
+  # Engine to use: serpapi | playwright
+  #   serpapi    → Uses SerpAPI (costs API quota, reliable)
+  #   playwright → Uses headless browser (free, slower, may need maintenance)
+  engine: "playwright"
+  headless: false        # Set false to watch the browser (useful for debugging)
+  slow_mo: 0            # Add ms delay between actions (e.g. 500 helps avoid detection)
 
 # Output settings
 output:

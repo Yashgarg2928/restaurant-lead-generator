@@ -1,25 +1,57 @@
 {
-  "last_reset_date": "2026-04-20",
+  "last_reset_date": "2026-04-21",
   "keys": {
     "serpapi": [
       {
         "masked": "3bf8ea...6783",
         "service": "serpapi",
-        "requests_today": 99,
-        "total_requests": 99,
-        "last_used": "2026-04-20T18:54:25.338117",
+        "requests_today": 0,
+        "total_requests": 250,
+        "last_used": null,
         "exhausted": false,
+        "exhausted_until": null,
         "errors": 0
       }
     ],
     "gemini": [
       {
+        "masked": "AIzaSy...PXW0",
+        "service": "gemini",
+        "requests_today": 0,
+        "total_requests": 1,
+        "last_used": null,
+        "exhausted": true,
+        "exhausted_until": 1776711190.6169918,
+        "errors": 1
+      },
+      {
         "masked": "AIzaSy...h3FU",
         "service": "gemini",
-        "requests_today": 1,
-        "total_requests": 1,
-        "last_used": "2026-04-20T18:36:34.930860",
+        "requests_today": 0,
+        "total_requests": 0,
+        "last_used": null,
+        "exhausted": true,
+        "exhausted_until": 1776711194.5631955,
+        "errors": 1
+      },
+      {
+        "masked": "AIzaSy...SAb0",
+        "service": "gemini",
+        "requests_today": 0,
+        "total_requests": 0,
+        "last_used": null,
         "exhausted": false,
+        "exhausted_until": null,
+        "errors": 0
+      },
+      {
+        "masked": "AIzaSy...22kU",
+        "service": "gemini",
+        "requests_today": 0,
+        "total_requests": 0,
+        "last_used": null,
+        "exhausted": false,
+        "exhausted_until": null,
         "errors": 0
       }
     ]
