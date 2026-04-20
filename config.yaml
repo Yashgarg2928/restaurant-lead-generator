@@ -1,0 +1,59 @@
+# ====================================================================
+# 🧠 AI Lead Generation Agent — Configuration
+# ====================================================================
+# Change the problem_statement and the agent will automatically
+# adapt its keywords, scoring, and filtering strategy.
+# ====================================================================
+
+problem_statement: |
+  My SaaS product increases guest experience in restaurants. It solves:
+  
+  1. MENU PROBLEMS: Removes bad, dirty, torn, or damaged physical menus 
+     and implements a modern digital menu website. Also fixes restaurants 
+     that have very complex, confusing, or slow digital menus/websites.
+  
+  2. SERVICE PROBLEMS: Has a self-ordering system that eliminates issues where:
+     - Customers sit for a long time with no waiter attending them
+     - Waiters don't bring the menu promptly
+     - Waiters are rude or impatient
+     - Waiters lack knowledge about food items or restaurant specialties
+     - Customers have to call/wave for waiters repeatedly
+  
+  I want to find restaurants where customers are complaining about these 
+  specific problems in their Google reviews.
+
+# Target city to search (change this to target different locations)
+target_city: "New Delhi"
+
+# How many search queries to run on Google Maps
+search_queries:
+  - "restaurants in {city}"
+  - "popular restaurants in {city}"
+  - "fine dining restaurants in {city}"
+  - "family restaurants in {city}"
+  - "cafes in {city}"
+
+# Filtering thresholds
+filters:
+  min_review_count: 10          # Skip places with too few reviews
+  max_rating: 4.8               # Skip very highly rated places (less likely to have issues)
+  min_relevance_score: 30       # Minimum LLM relevance score (0-100) to be a lead
+  review_recency_days: 120      # Only analyze reviews from last N days
+  max_restaurants_per_query: 20 # Max restaurants per search query
+  max_reviews_per_restaurant: 30 # Max reviews to fetch per restaurant
+
+# Scheduling
+schedule:
+  enabled: false
+  run_time: "08:00"             # Daily at 8 AM
+
+# LLM Settings
+llm:
+  model: "gemini-2.5-flash"
+  temperature: 0.3              # Low temperature for consistent analysis
+  batch_size: 10                # Reviews per LLM call
+
+# Output settings
+output:
+  spreadsheet_name: "Restaurant Leads"
+  worksheet_name: "Leads"
